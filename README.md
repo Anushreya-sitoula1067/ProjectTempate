@@ -1,117 +1,163 @@
 ![](UTA-DataScience-Logo.png)
 
-# Project Title
+# Project Title: Predicting Hotel Reservation Cancellations
 
-* **One Sentence Summary** Ex: This repository holds an attempt to apply LSTMs to Stock Market using data from
-"Get Rich" Kaggle challenge (provide link). 
+This repository holds an attempt to predict whether a hotel booking will be canceled, using the data from the [Reservation Cancellation](https://www.kaggle.com/competitions/playground-series-s3e7/overview) Kaggle challenge.
 
 ## Overview
 
-* This section could contain a short paragraph which include the following:
-  * **Definition of the tasks / challenge**  Ex: The task, as defined by the Kaggle challenge is to use a time series of 12 features, sampled daily for 1 month, to predict the next day's price of a stock.
-  * **Your approach** Ex: The approach in this repository formulates the problem as regression task, using deep recurrent neural networks as the model with the full time series of features as input. We compared the performance of 3 different network architectures.
-  * **Summary of the performance achieved** Ex: Our best model was able to predict the next day stock price within 23%, 90% of the time. At the time of writing, the best performance on Kaggle of this metric is 18%.
+The task, as defined by the Kaggle challenge, is to use 17 features describing a hotel booking (party size, length of stay, lead time, room and meal type, market segment, price, special requests, arrival date, and the guest’s booking history) to predict the probability that the booking is canceled. The training set has 42,100 bookings, 39.2% of which were canceled, and the test set has 28,068 bookings without labels. Submissions are scored on area under the ROC curve between the predicted probability and the observed target. 
+
+The approach in this repository formulates the problem as binary classification. I compared two baselines, a score based on lead time alone and a logistic regression, against a random forest with 500 trees. The baselines reached validation AUCs of 0.730 and 0.846. My final random forest scored an AUC of 0.887 on a held-out 20% of the labeled data and [TODO: Get Kaggle score] on the Kaggle test set. 
 
 ## Summary of Workdone
-
-Include only the sections that are relevant an appropriate.
 
 ### Data
 
 * Data:
-  * Type: For example
-    * Input: medical images (1000x1000 pixel jpegs), CSV file: image filename -> diagnosis
-    * Input: CSV file of features, output: signal/background flag in 1st column.
-  * Size: How much data?
-  * Instances (Train, Test, Validation Split): how many data points? Ex: 1000 patients for training, 200 for testing, none for validation
+  * Type: tabular data in CSV files.
+    * Input: 17 booking features (plus an 'id' column) per booking.
+    * Output: 'booking_status', where 0 = booking kept and 1 = booking canceled. Kaggle asks for the predicted probability of 1. 
+  * Size: 'train.csv' has 42,100 rows and 19 columns (about 2.1 MB). 'test.csv' has 28,068 rows and 18 columns (no target). 'sample_submission.csv' has 28,068 rows.
+  * Class balance: 25,596 bookings kept (60.8%) and 16,504 canceled (39.2%).
+  * Instances (Train, Test, Validation Split): the 42,100 labeled rows were split with stratification (random seed 42) into 25,260 for training (60%), 8,420 for validation (20%), and 8,420 for a final holdout (20%). Each piece has a cancel rate of 0.392. The 28,068 unlabeled Kaggle test rows were used only to create the final submission.
 
 #### Preprocessing / Clean up
 
-* Describe any manipulations you performed to the data.
+There were no missing values in the train or test files and no duplicate rows in the training data. Several unusual values were checked against the overall cancel rate of 0.392:
+
+| Issue | Rows | Cancel rate | Decision |
+|---|---|---|---|
+| `avg_price_per_room == 0` | 641 | 0.042 | kept, flagged with `price_zero` |
+| `no_of_adults == 0` | 167 | 0.359 | kept |
+| `no_of_children >= 3` | 24 | 0.208 | kept |
+| zero-night stay (weekend + week nights = 0) | 114 | 0.175 | kept |
+| `avg_price_per_room > 400` | 5 | 0.800 | kept (too few rows to conclude anything) |
+| impossible arrival date | 50 | 0.260 | kept, flagged with `invalid_date` |
+
+No rows were removed, because every Kaggle test row needs a prediction and these kinds of rows also appear there. [TODO: Confirm]
+
+Other steps:
+* Added `price_zero` and `invalid_date` flag columns, and a `total_nights` column (weekend nights + week nights).
+* One-hot encoded `type_of_meal_plan`, `room_type_reserved`, `market_segment_type`, and `arrival_month`. The encoding was built on train and test together so both end up with identical columns (44 features in total).
+* Dropped `id` from the features and kept the test IDs for the submission.
+* The random forest needs no scaling. For logistic regression, a `StandardScaler` is part of the model pipeline, so it is fit on the training split only.
 
 #### Data Visualization
 
-Show a few visualization of the data and say a few words about what you see.
+Cancel rates differ a lot between groups of bookings (overall rate 0.392):
+
+| Feature | Observation |
+|---|---|
+| `market_segment_type` | from 0.016 (segment 4) to 0.505 (segment 1, the largest group with 25,885 rows) |
+| `arrival_year` | 0.180 in 2017 vs 0.428 in 2018 |
+| `arrival_month` | 0.072 in January, rising to 0.528 in August |
+| `repeated_guest` | 0.009 for repeat guests vs 0.404 for first-time guests |
+| `required_car_parking_space` | 0.109 with a parking space vs 0.399 without |
+| `type_of_meal_plan` | 0.556 for plan 1 vs 0.377 for plan 0 |
+
+![Lead Lime](figures/lead_time.png)
+![Average Price Per Room](figures/avg_price_per_room.png)
+![No. of Special Requests](figures/no_of_special_requests.png)
+![Cancel Rate by Month](figures/cancel_rate_by_month.png)
+![ROC Validation](figures/roc_validation.png)
 
 ### Problem Formulation
 
 * Define:
   * Input / Output
+    * Input: the 44 prepared features for one booking.
+    * Output: the probability that the booking is canceled.
   * Models
-    * Describe the different models you tried and why.
+    * Baseline 1: `lead_time` used directly as the score (a longer lead time means a higher cancel score). No training involved.
+    * Baseline 2: logistic regression (`StandardScaler` plus `LogisticRegression`, `max_iter=1000`), using all features.
+    * Final model: random forest (`RandomForestClassifier`, 500 trees, `min_samples_leaf=3`, random seed 42).
   * Loss, Optimizer, other Hyperparameters.
+    * Logistic regression minimizes log-loss with scikit-learn's default L2 regularization.
+    * The random forest chooses splits with the default Gini impurity criterion and has no optimizer. Its hyperparameters were chosen once and not tuned.
 
 ### Training
 
-* Describe the training:
-  * How you trained: software and hardware.
-  * How did training take.
-  * Training curves (loss vs epoch for test/train).
-  * How did you decide to stop training.
-  * Any difficulties? How did you resolve them?
+* Software: Python 3.10, pandas, NumPy, scikit-learn, and Jupyter Notebook, in a virtual environment.
+* Hardware: [TODO: CPU model and RAM]. The random forest uses all available cores (`n_jobs=-1`).
+* Training time: [TODO: time the cell with `%%time`].
+* Training curves: not applicable. The models have no epochs, and the forest uses a fixed 500 trees.
+* Stopping: no early stopping. The model settings were fixed in advance.
+* The final random forest was retrained on all 42,100 labeled rows before predicting the Kaggle test set.
+* Difficulties: [TODO: anything you ran into, or delete this line].
 
 ### Performance Comparison
 
-* Clearly define the key performance metric(s).
-* Show/compare results in one table.
-* Show one (or few) visualization(s) of results, for example ROC curves.
+* The key metric is the area under the ROC curve (AUC), which is also the competition metric. All models were compared on the same validation set. The holdout set was scored once, for the final model only.
+
+| Model | Validation AUC | Holdout AUC | Kaggle AUC |
+|---|---|---|---|
+| `lead_time` alone | 0.7303 | - | - |
+| Logistic regression | 0.8461 | - | - |
+| Random forest (500 trees) | 0.8843 | 0.8871 | [TODO] |
+
+[TODO: add an ROC-curve figure comparing the models on the validation set.]
 
 ### Conclusions
 
-* State any conclusions you can infer from your work. Example: LSTM work better than GRU.
+* Lead time alone already ranks bookings fairly well (validation AUC 0.730), and a logistic regression on all features improves on it by about 0.116.
+* The random forest (validation AUC 0.8843) improves on logistic regression (0.8461) by about 0.038, so it was chosen as the final model.
+* The data shows large differences in cancel rate between market segments, years, months, and between repeat and first-time guests. This analysis did not measure feature importance, so these patterns are not claimed to be what the models rely on.
+* The holdout AUC (0.8871) is very close to the validation AUC (0.8843), so the validation score was not overly optimistic. [TODO: compare with the Kaggle score once you have it.]
 
 ### Future Work
 
-* What would be the next thing that you would try.
-* What are some other studies that can be done starting from here.
+* Tune the random forest and try gradient-boosted trees (for example XGBoost, LightGBM, or scikit-learn's `HistGradientBoostingClassifier`).
+* Use cross-validation for a steadier performance estimate.
+* Engineer more features, such as the day of week of arrival or price per night.
+* Look at feature importance to see which inputs the best model uses.
+* Study the strong gap between 2017 and 2018 cancel rates, since the models may be picking up on time-related differences.
 
 ## How to reproduce results
 
-* In this section, provide instructions at least one of the following:
-   * Reproduce your results fully, including training.
-   * Apply this package to other data. For example, how to use the model you trained.
-   * Use this package to perform their own study.
-* Also describe what resources to use for this package, if appropirate. For example, point them to Collab and TPUs.
+To reproduce the results, set up the environment, download the data, and run the notebook from top to bottom. It splits the data, trains all three models, scores them, and writes the submission file.
 
 ### Overview of files in repository
 
-* Describe the directory structure, if any.
-* List all relavent files and describe their role in the package.
-* An example:
-  * utils.py: various functions that are used in cleaning and visualizing data.
-  * preprocess.ipynb: Takes input data in CSV and writes out data frame after cleanup.
-  * visualization.ipynb: Creates various visualizations of the data.
-  * models.py: Contains functions that build the various models.
-  * training-model-1.ipynb: Trains the first model and saves model during training.
-  * training-model-2.ipynb: Trains the second model and saves model during training.
-  * training-model-3.ipynb: Trains the third model and saves model during training.
-  * performance.ipynb: loads multiple trained models and compares results.
-  * inference.ipynb: loads a trained model and applies it to test data to create kaggle submission.
+* `README.md`: this file.
+* `working_scratch.ipynb`: [TODO: rename if you rename it] loads the data, explores and cleans it, creates the splits, trains and compares the models, and writes the Kaggle submission.
+* `data/`: holds the Kaggle CSV files (not committed to the repository).
+* `submissions/`: holds the generated submission CSV (not committed).
+* `.gitignore`: keeps the data and CSV files out of the repository.
 
 * Note that all of these notebooks should contain enough text for someone to understand what is happening.
 
 ### Software Setup
-* List all of the required packages.
-* If not standard, provide or point to instruction for installing the packages.
-* Describe how to install your package.
+
+* Python 3.10 and these packages: `notebook`, `pandas`, `numpy`, `matplotlib`, `scikit-learn`.
+* Installation (from the repository folder):
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install notebook pandas numpy matplotlib scikit-learn
+```
 
 ### Data
 
-* Point to where they can download the data.
-* Lead them through preprocessing steps, if necessary.
+* Download the data from the [competition's Data tab](https://www.kaggle.com/competitions/playground-series-s3e7/data), or with the Kaggle command line tool:
+```bash
+kaggle competitions download -c playground-series-s3e7
+```
+* Unzip the files into a `data/` folder in the repository, so that `data/train.csv`, `data/test.csv`, and `data/sample_submission.csv` exist.
+* The notebook performs all preprocessing, so nothing needs to be done by hand.
 
 ### Training
 
-* Describe how to train the model
+* Start Jupyter with `jupyter notebook` and run `working_scratch.ipynb` from top to bottom. The models train in the cells after the data split.
 
 #### Performance Evaluation
 
-* Describe how to run the performance evaluation.
-
+* The validation AUCs are computed in the baseline and random forest cells, the holdout AUC is computed once for the final model, and the last cells write `submissions/submission_rf.csv` and check it against `sample_submission.csv`. Upload that file to Kaggle to get the competition score.
 
 ## Citations
 
-* Provide any references.
+* Kaggle Playground Series, Season 3, Episode 7: Reservation Cancellation Prediction. https://www.kaggle.com/competitions/playground-series-s3e7
+* Pedregosa et al., "Scikit-learn: Machine Learning in Python," Journal of Machine Learning Research 12, pp. 2825-2830, 2011.
 
 
 
