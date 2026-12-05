@@ -8,7 +8,7 @@ This repository holds an attempt to predict whether a hotel booking will be canc
 
 The task, as defined by the Kaggle challenge, is to use 17 features describing a hotel booking (party size, length of stay, lead time, room and meal type, market segment, price, special requests, arrival date, and the guest’s booking history) to predict the probability that the booking is canceled. The training set has 42,100 bookings, 39.2% of which were canceled, and the test set has 28,068 bookings without labels. Submissions are scored on area under the ROC curve between the predicted probability and the observed target. 
 
-The approach in this repository formulates the problem as binary classification. I compared two baselines, a score based on lead time alone and a logistic regression, against a random forest with 500 trees. The baselines reached validation AUCs of 0.730 and 0.846. My final random forest scored an AUC of 0.887 on a held-out 20% of the labeled data and [TODO: Get Kaggle score] on the Kaggle test set. 
+The approach in this repository formulates the problem as binary classification. I compared two baselines, a score based on lead time alone and a logistic regression, against a random forest with 500 trees. The baselines reached validation AUCs of 0.730 and 0.846. My final random forest scored an AUC of 0.887 on a held-out 20% of the labeled data. Submitted to Kaggle after the competition deadline, it scored 0.89805 (public score) and 0.89186 (private score).
 
 ## Summary of Workdone
 
@@ -35,7 +35,7 @@ There were no missing values in the train or test files and no duplicate rows in
 | `avg_price_per_room > 400` | 5 | 0.800 | kept (too few rows to conclude anything) |
 | impossible arrival date | 50 | 0.260 | kept, flagged with `invalid_date` |
 
-No rows were removed, because every Kaggle test row needs a prediction and these kinds of rows also appear there. [TODO: Confirm]
+No rows were removed, because every Kaggle test row needs a prediction and these kinds of rows also appear there. Zero-price bookings almost never cancel (0.042), so they carry real information and are flagged rather than treated as errors. The other groups are small, and the bookings with impossible dates are otherwise valid, so they were kept as well.
 
 Other steps:
 * Added `price_zero` and `invalid_date` flag columns, and a `total_nights` column (weekend nights + week nights).
@@ -79,12 +79,11 @@ Cancel rates differ a lot between groups of bookings (overall rate 0.392):
 ### Training
 
 * Software: Python 3.10, pandas, NumPy, scikit-learn, and Jupyter Notebook, in a virtual environment.
-* Hardware: [TODO: CPU model and RAM]. The random forest uses all available cores (`n_jobs=-1`).
-* Training time: [TODO: time the cell with `%%time`].
+* Hardware: CPU only (AMD Ryzen 5 7530U, 12 logical cores). with 3.5 GB of RAM available in the Linux environment used for the notebook. The random forest uses all available cores (`n_jobs=-1`).
+* Training time: about 4.6 seconds (wall time) to fit the 500-tree random forest on the 25,260 training rows and score the validation set.
 * Training curves: not applicable. The models have no epochs, and the forest uses a fixed 500 trees.
 * Stopping: no early stopping. The model settings were fixed in advance.
 * The final random forest was retrained on all 42,100 labeled rows before predicting the Kaggle test set.
-* Difficulties: [TODO: anything you ran into, or delete this line].
 
 ### Performance Comparison
 
@@ -94,16 +93,16 @@ Cancel rates differ a lot between groups of bookings (overall rate 0.392):
 |---|---|---|---|
 | `lead_time` alone | 0.7303 | - | - |
 | Logistic regression | 0.8461 | - | - |
-| Random forest (500 trees) | 0.8843 | 0.8871 | [TODO] |
+| Random forest (500 trees) | 0.8843 | 0.8871 | 0.89186 (private), 0.89805 (public) |
 
-[TODO: add an ROC-curve figure comparing the models on the validation set.]
+The Kaggle scores come from the final random forest retrained on all 42,100 labeled rows and submitted after the competition deadline.
 
 ### Conclusions
 
 * Lead time alone already ranks bookings fairly well (validation AUC 0.730), and a logistic regression on all features improves on it by about 0.116.
 * The random forest (validation AUC 0.8843) improves on logistic regression (0.8461) by about 0.038, so it was chosen as the final model.
 * The data shows large differences in cancel rate between market segments, years, months, and between repeat and first-time guests. This analysis did not measure feature importance, so these patterns are not claimed to be what the models rely on.
-* The holdout AUC (0.8871) is very close to the validation AUC (0.8843), so the validation score was not overly optimistic. [TODO: compare with the Kaggle score once you have it.]
+* The holdout AUC (0.8871) is very close to the validation AUC (0.8843), so the validation score was not overly optimistic. The Kaggle scores (0.89186 private, 0.89805 public) are slightly higher than the holdout AUC. That is plausible, because the final model was retrained on all 42,100 labeled rows instead of the 25,260 used when the holdout was scored. Either way, the validation and holdout estimates held up on unseen data.
 
 ### Future Work
 
@@ -120,7 +119,7 @@ To reproduce the results, set up the environment, download the data, and run the
 ### Overview of files in repository
 
 * `README.md`: this file.
-* `working_scratch.ipynb`: [TODO: rename if you rename it] loads the data, explores and cleans it, creates the splits, trains and compares the models, and writes the Kaggle submission.
+* `working_scratch.ipynb`: loads the data, explores and cleans it, creates the splits, trains and compares the models, and writes the Kaggle submission.
 * `data/`: holds the Kaggle CSV files (not committed to the repository).
 * `submissions/`: holds the generated submission CSV (not committed).
 * `.gitignore`: keeps the data and CSV files out of the repository.
